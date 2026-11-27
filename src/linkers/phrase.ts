@@ -25,18 +25,10 @@ function wordLengthProbs(wordlist: Wordlist): number[] {
 }
 
 /**
- * Probability that the words of a phrase have equal length, given its word
- * count and total length, treating words as independent with lengths drawn
- * from `probs`.
+ * Probability that a phrase's words have total length `total`, treating words
+ * as independent with lengths drawn from `probs`.
  */
-function probEqualWordLengths(
-  probs: number[],
-  words: number,
-  total: number,
-): number {
-  if (total % words !== 0) {
-    return 0;
-  }
+function probTotal(probs: number[], words: number, total: number): number {
   // compositions[l] = P(the words so far have total length l):
   let compositions = [1];
   for (let i = 0; i < words; i++) {
@@ -50,11 +42,40 @@ function probEqualWordLengths(
     });
     compositions = Array.from({ length: next.length }, (_, l) => next[l] ?? 0);
   }
-  const denominator = compositions[total] ?? 0;
+  return compositions[total] ?? 0;
+}
+
+/**
+ * Probability that a phrase's word lengths are some ordering of `lengths`,
+ * given its word count and total length.
+ */
+function probLengths(probs: number[], lengths: number[]): number {
+  const total = lengths.reduce((a, b) => a + b, 0);
+  const denominator = probTotal(probs, lengths.length, total);
   if (denominator === 0) {
     return 0;
   }
-  return (probs[total / words] ?? 0) ** words / denominator;
+  // Number of distinct orderings of the multiset:
+  let orderings = factorial(lengths.length);
+  const counts = new Map<number, number>();
+  for (const length of lengths) {
+    counts.set(length, (counts.get(length) ?? 0) + 1);
+  }
+  for (const count of counts.values()) {
+    orderings /= factorial(count);
+  }
+  return (
+    (orderings * lengths.reduce((acc, l) => acc * (probs[l] ?? 0), 1)) /
+    denominator
+  );
+}
+
+function factorial(n: number): number {
+  let result = 1;
+  for (let i = 2; i <= n; i++) {
+    result *= i;
+  }
+  return result;
 }
 
 type Props = {
@@ -62,20 +83,29 @@ type Props = {
   probs: number[];
 };
 
-function equalWordLengths({ feeders, probs }: Props): PartialLink | null {
+/**
+ * A link for feeders whose sorted word lengths are exactly `target(words,
+ * total)`, which returns null if no lengths qualify.
+ */
+function wordLengthLink(
+  { feeders, probs }: Props,
+  name: string,
+  target: (words: number, total: number) => number[] | null,
+): PartialLink | null {
   const multi = feeders.filter((f) => f.words.length > 1);
-  const matching = multi.filter(({ words }) =>
-    words.every((w) => w.length === words[0]!.length),
+  const targets = multi.map(({ slug, words }) =>
+    target(words.length, slug.length),
   );
+  const matching = multi.filter(({ words }, i) => {
+    const lengths = words.map((w) => w.length).sort((a, b) => a - b);
+    return targets[i]?.every((l, j) => l === lengths[j]) ?? false;
+  });
   if (matching.length === 0) {
     return null;
   }
   const meanFrequency = LogNum.from(
-    multi.reduce(
-      (acc, { slug, words }) =>
-        acc + probEqualWordLengths(probs, words.length, slug.length),
-      0,
-    ) / multi.length,
+    targets.reduce((acc, t) => acc + (t ? probLengths(probs, t) : 0), 0) /
+      multi.length,
   );
   const logProb = LogNum.binomialPValue(
     matching.length,
@@ -86,10 +116,7 @@ function equalWordLengths({ feeders, probs }: Props): PartialLink | null {
     return null;
   }
   return {
-    name: T.Join([
-      T.Fraction(matching.length, multi.length),
-      T.Text("has words of equal length"),
-    ]),
+    name: T.Join([T.Fraction(matching.length, multi.length), T.Text(name)]),
     logProb,
     description: T.Table(
       matching.map(({ slug, words }) =>
@@ -97,6 +124,26 @@ function equalWordLengths({ feeders, probs }: Props): PartialLink | null {
       ),
     ),
   };
+}
+
+function equalWordLengths(props: Props): PartialLink | null {
+  return wordLengthLink(props, "has words of equal length", (words, total) =>
+    total % words === 0 ? Array<number>(words).fill(total / words) : null,
+  );
+}
+
+function consecutiveWordLengths(props: Props): PartialLink | null {
+  return wordLengthLink(
+    props,
+    "has words of consecutive lengths",
+    (words, total) => {
+      // Lengths s, s + 1, ..., s + words - 1 sum to total:
+      const s = (total - (words * (words - 1)) / 2) / words;
+      return Number.isInteger(s) && s > 0
+        ? Array.from({ length: words }, (_, i) => s + i)
+        : null;
+    },
+  );
 }
 
 /** Links about the words within multi-word feeders. */
@@ -112,7 +159,7 @@ export function phraseLinker(wordlist: Wordlist): Linker {
       }
       probs ??= wordLengthProbs(wordlist);
       const props = { feeders, probs };
-      return [equalWordLengths(props)].filter(
+      return [equalWordLengths(props), consecutiveWordLengths(props)].filter(
         (l): l is PartialLink => l !== null,
       );
     },

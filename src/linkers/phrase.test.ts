@@ -7,7 +7,10 @@ import { phraseLinker } from "./phrase.js";
 describe("phraseLinker", () => {
   const link = testLinker(
     phraseLinker,
-    Wordlist.from(["cat", "dog", "bird", "horse", "mouse", "tiger"]),
+    Wordlist.from([
+      ...["a", "an", "the", "cat", "dog", "bird", "horse", "mouse"],
+      ...["tiger", "rabbit", "giraffe", "elephant"],
+    ]),
   );
 
   test("equal word lengths", () => {
@@ -19,6 +22,20 @@ describe("phraseLinker", () => {
           "redfox     3 3
       bluebird   4 4
       greattiger 5 5",
+        ],
+      ]
+    `);
+  });
+
+  test("consecutive word lengths", () => {
+    expect(link(parseFeeders(["one jack", "wheat bran", "han solo", "dog"])))
+      .toMatchInlineSnapshot(`
+      [
+        [
+          "3/3 has words of consecutive lengths",
+          "onejack   3 4
+      wheatbran 5 4
+      hansolo   3 4",
         ],
       ]
     `);
