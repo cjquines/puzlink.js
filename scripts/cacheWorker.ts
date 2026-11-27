@@ -5,10 +5,17 @@ import { allMetrics, metricLogProbs } from "../src/metrics/index.js";
 import { timeSync } from "./util.js";
 
 export type WorkItem =
-  { kind: "feature"; index: number } | { kind: "metric"; index: number };
+  | { kind: "feature"; index: number; minZipf?: number }
+  | { kind: "metric"; index: number };
 
 export type WorkResult =
-  | { kind: "feature"; index: number; result: number[]; duration: number }
+  | {
+      kind: "feature";
+      index: number;
+      minZipf?: number;
+      result: number[];
+      duration: number;
+    }
   | { kind: "metric"; index: number; result: number[][]; duration: number };
 
 const send = process.send?.bind(process) as
@@ -24,7 +31,9 @@ const metrics = allMetrics();
 process.on("message", (item: WorkItem) => {
   if (item.kind === "feature") {
     const { result, duration } = timeSync(() =>
-      featureLogProb(wordlist, features[item.index]!).map((x) => x.toLog()),
+      featureLogProb(wordlist, features[item.index]!, item.minZipf).map((x) =>
+        x.toLog(),
+      ),
     );
     send({ ...item, result, duration });
   } else {

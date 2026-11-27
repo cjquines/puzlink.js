@@ -47,10 +47,29 @@ function getProps(wordlist: Wordlist, slug: string): Props {
   return { letterIndices: LetterIndices.from(slug), wordlist };
 }
 
-/** Compute a feature's log prob over the wordlist. */
-export function featureLogProb(wordlist: Wordlist, feature: Feature): LogNum[] {
+/**
+ * Words in phrases are mostly common words, which have features like "can
+ * append s" far more often than the wordlist as a whole. So word-level links
+ * use base rates over wordlist items with zipf at least the highest tier the
+ * word reaches.
+ */
+export const ZIPF_TIERS = [3, 4] as const;
+
+/** Cache key for a feature's base rates, optionally over a zipf tier. */
+export function featureCacheKey(feature: Feature, minZipf?: number): string {
+  const key = T.renderToText(feature.name);
+  return minZipf === undefined ? key : `zipf>=${minZipf.toString()}: ${key}`;
+}
+
+/** Compute a feature's log prob over the wordlist (or a zipf tier of it). */
+export function featureLogProb(
+  wordlist: Wordlist,
+  feature: Feature,
+  minZipf?: number,
+): LogNum[] {
   return wordlist.logProbByLength(
     (word) => feature.property(word, getProps(wordlist, word)) !== null,
+    minZipf === undefined ? {} : { minZipf },
   );
 }
 
@@ -64,8 +83,15 @@ function featureLinker(wordlist: Wordlist, feature: Feature): Linker | null {
   const penalty = LogNum.from(familySize);
   // Each word position is another hypothesis per feature:
   const wordPenalty = LogNum.from(familySize * WORD_POSITIONS.length);
-  const key = T.renderToText(name);
+  const key = featureCacheKey(feature);
   FeatureLogProbs.fill(key, () => featureLogProb(wordlist, feature));
+  const tierKeys = ZIPF_TIERS.map((minZipf) => {
+    const tierKey = featureCacheKey(feature, minZipf);
+    FeatureLogProbs.fill(tierKey, () =>
+      featureLogProb(wordlist, feature, minZipf),
+    );
+    return [minZipf, tierKey] as const;
+  }).reverse();
 
   return {
     name,
@@ -80,6 +106,11 @@ function featureLinker(wordlist: Wordlist, feature: Feature): Linker | null {
         return result;
       };
       const rate = (word: string) => FeatureLogProbs.get(key, word.length);
+      const wordRate = (word: string) => {
+        const zipf = wordlist.zipf(word) ?? -Infinity;
+        const tierKey = tierKeys.find(([minZipf]) => zipf >= minZipf)?.[1];
+        return FeatureLogProbs.get(tierKey ?? key, word.length);
+      };
 
       const links: PartialLink[] = [];
       const whole = binomialLink(
@@ -103,7 +134,7 @@ function featureLinker(wordlist: Wordlist, feature: Feature): Linker | null {
           if (position === "some") {
             const row = words.map(check).find((r) => r !== null) ?? null;
             const logProb = LogNum.from(1).sub(
-              LogNum.prod(words.map((w) => LogNum.from(1).sub(rate(w)))),
+              LogNum.prod(words.map((w) => LogNum.from(1).sub(wordRate(w)))),
             );
             return { row, logProb, multi: words.length > 1 };
           }
@@ -112,7 +143,7 @@ function featureLinker(wordlist: Wordlist, feature: Feature): Linker | null {
             ? { row: null, logProb: LogNum.from(0), multi: true }
             : {
                 row: check(word),
-                logProb: rate(word),
+                logProb: wordRate(word),
                 multi: words.length > 1,
               };
         });

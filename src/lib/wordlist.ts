@@ -78,11 +78,20 @@ export class Wordlist {
     return LogNum.fromFraction(count, this.length);
   }
 
-  /** logProb(), conditioned on slug length; 0 stores overall rate. */
-  logProbByLength(property: (slug: string) => boolean): LogNum[] {
+  /**
+   * logProb(), conditioned on slug length; 0 stores overall rate. Only
+   * considers wordlist items with zipf at least minZipf.
+   */
+  logProbByLength(
+    property: (slug: string) => boolean,
+    { minZipf = -Infinity }: { minZipf?: number } = {},
+  ): LogNum[] {
     const { counts, totals } = this.reduce(
       { counts: [] as number[], totals: [] as number[] },
-      (acc, slug) => {
+      (acc, slug, zipf) => {
+        if (zipf < minZipf) {
+          return acc;
+        }
         const len = slug.length;
         if (property(slug)) {
           acc.counts[len] = (acc.counts[len] ?? 0) + 1;
@@ -111,6 +120,11 @@ export class Wordlist {
           : overallLogProb;
       }),
     ];
+  }
+
+  /** The slug's zipf score, if it's in the wordlist. */
+  zipf(slug: string): number | undefined {
+    return this.cromulence.wordlist[slug];
   }
 
   /** Returns true if the given slug is in the wordlist. */

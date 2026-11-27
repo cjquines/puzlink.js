@@ -5,7 +5,11 @@ import * as fs from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import * as path from "node:path";
 import { cache } from "../src/data/cache.js";
-import { allFeatures } from "../src/features/index.js";
+import {
+  allFeatures,
+  featureCacheKey,
+  ZIPF_TIERS,
+} from "../src/features/index.js";
 import {
   FeatureLogProbCache,
   MetricLogProbCache,
@@ -160,8 +164,19 @@ async function buildAll({
   features,
   metrics,
 }: typeof cli.flags) {
-  const featureKeys = features
-    ? allFeatures().map((f) => T.renderToText(f.name))
+  // One entry per (feature, zipf tier); see ZIPF_TIERS.
+  const allFeatureList = allFeatures();
+  const featureItems = features
+    ? allFeatureList.flatMap((f, index) =>
+        [undefined, ...ZIPF_TIERS].map((minZipf) => ({
+          key: featureCacheKey(f, minZipf),
+          item: {
+            kind: "feature" as const,
+            index,
+            ...(minZipf !== undefined && { minZipf }),
+          },
+        })),
+      )
     : [];
   const metricKeys = metrics
     ? allMetrics().map((m) => T.renderToText(m.metricName))
@@ -171,10 +186,10 @@ async function buildAll({
   const existingMetrics = cache.metricLogProbs ?? {};
 
   const work = [
-    ...featureKeys.map((key, index) => ({
+    ...featureItems.map(({ key, item }) => ({
       key,
       exists: key in existingFeatures,
-      item: { kind: "feature" as const, index },
+      item,
     })),
     ...metricKeys.map((key, index) => ({
       key,
@@ -185,7 +200,7 @@ async function buildAll({
     .filter(({ exists }) => all || !exists)
     .sort((a, b) => timings.get(b.key) - timings.get(a.key));
 
-  const featureResults = new Map<number, (number | null)[]>();
+  const featureResults = new Map<string, (number | null)[]>();
   const metricResults = new Map<number, (number | null)[][]>();
   const report: Report = { durations: [], changed: 0 };
 
@@ -207,8 +222,8 @@ async function buildAll({
     let newRepr: string;
     let oldRepr: string | undefined;
     if (result.kind === "feature") {
-      key = featureKeys[result.index]!;
-      featureResults.set(result.index, result.result);
+      key = featureCacheKey(allFeatureList[result.index]!, result.minZipf);
+      featureResults.set(key, result.result);
       newRepr = featureRepr(result.result);
       oldRepr =
         key in existingFeatures
@@ -252,7 +267,7 @@ async function buildAll({
   });
 
   return {
-    features: mergeData(featureKeys, existingFeatures, featureResults),
+    features: { ...existingFeatures, ...Object.fromEntries(featureResults) },
     metrics: mergeData(metricKeys, existingMetrics, metricResults),
     report,
   };
