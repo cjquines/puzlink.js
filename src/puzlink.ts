@@ -5,7 +5,7 @@ import { LengthDistribution } from "./lib/lengthDistribution.js";
 import { Wordlist } from "./lib/wordlist.js";
 import type { Linker, PartialLink } from "./linkers/index.js";
 import { allLinkers } from "./linkers/index.js";
-import { parse } from "./parse.js";
+import { type Feeder, parse, parseFeeders } from "./parse.js";
 import * as T from "./templating/index.js";
 
 /**
@@ -155,17 +155,19 @@ export class Puzlink {
 
   static download = download;
   static parse = parse;
+  static parseFeeders = parseFeeders;
 
   private *linkLazy(
-    slugs: string[],
+    feeders: Feeder[],
     { onError, ...options }: Required<LinkOptions>,
   ): Generator<Link> {
+    const slugs = feeders.map((feeder) => feeder.slug);
     for (const linker of this.linkers) {
       let links: Iterator<PartialLink> | undefined;
       while (true) {
         let next: IteratorResult<PartialLink>;
         try {
-          links ??= linker.eval(slugs, options)[Symbol.iterator]();
+          links ??= linker.eval(slugs, options, feeders)[Symbol.iterator]();
           next = links.next();
         } catch (error) {
           onError(error, T.renderToText(linker.name));
@@ -214,7 +216,8 @@ export class Puzlink {
       },
     }: LinkOptions = {},
   ): Generator<Link> | Link[] {
-    const slugs = parse(words);
+    const feeders = parseFeeders(words);
+    const slugs = feeders.map((feeder) => feeder.slug);
 
     if (slugs.length === 0) {
       return lazy
@@ -241,10 +244,10 @@ export class Puzlink {
     };
 
     if (lazy) {
-      return this.linkLazy(slugs, options);
+      return this.linkLazy(feeders, options);
     }
 
-    return Array.from(this.linkLazy(slugs, options))
+    return Array.from(this.linkLazy(feeders, options))
       .sort((a, b) => (a.score > b.score ? -1 : 1))
       .slice(0, limit ?? Infinity);
   }

@@ -187,7 +187,7 @@ function runCase(
   expected: string | string[],
 ): EvalResult {
   const parsedSlugs = Puzlink.parse(slugs);
-  const links = puzlink.link(parsedSlugs, {
+  const links = puzlink.link(slugs, {
     limit: null,
     minFeatureRatio: 0,
   });

@@ -1,5 +1,5 @@
 export { downloadHypernymData, downloadWordlist } from "#download";
-export { parse } from "./parse.js";
+export { type Feeder, parse, parseFeeders } from "./parse.js";
 export type * from "./puzlink.js";
 export { download, Puzlink } from "./puzlink.js";
 export type * from "./templating/index.js";
