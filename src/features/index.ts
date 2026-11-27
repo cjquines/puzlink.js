@@ -3,7 +3,7 @@ import { FeatureLogProbCache } from "../lib/keyedCache.js";
 import { LetterIndices } from "../lib/letterIndices.js";
 import { LogNum } from "../lib/logNum.js";
 import { Wordlist } from "../lib/wordlist.js";
-import type { Linker } from "../linkers/index.js";
+import type { Linker, LinkerOptions, PartialLink } from "../linkers/index.js";
 import * as T from "../templating/index.js";
 import { letterCountFeatures } from "./letterCount.js";
 import { letterSequenceFeatures } from "./letterSequence.js";
@@ -62,47 +62,119 @@ export function featureLogProb(wordlist: Wordlist, feature: Feature): LogNum[] {
 function featureLinker(wordlist: Wordlist, feature: Feature): Linker | null {
   const { name, property, familySize = 1 } = feature;
   const penalty = LogNum.from(familySize);
+  // Each word position is another hypothesis per feature:
+  const wordPenalty = LogNum.from(familySize * WORD_POSITIONS.length);
   const key = T.renderToText(name);
   FeatureLogProbs.fill(key, () => featureLogProb(wordlist, feature));
 
   return {
     name,
-    eval: (slugs, options) => {
-      const description = slugs.flatMap((word) => {
-        const result = property(word, getProps(wordlist, word));
-        return result ? [result] : [];
-      });
-      if (
-        description.length !== 0 &&
-        description.length < options.minFeatureRatio * slugs.length
-      ) {
-        return [];
+    eval: (slugs, options, feeders) => {
+      const memo = new Map<string, T.Row | null>();
+      const check = (word: string): T.Row | null => {
+        let result = memo.get(word);
+        if (result === undefined) {
+          result = property(word, getProps(wordlist, word));
+          memo.set(word, result);
+        }
+        return result;
+      };
+      const rate = (word: string) => FeatureLogProbs.get(key, word.length);
+
+      const links: PartialLink[] = [];
+      const whole = binomialLink(
+        slugs.map((slug) => ({ row: check(slug), logProb: rate(slug) })),
+        options,
+        penalty,
+      );
+      if (whole) {
+        links.push({ ...whole, name: T.Join([whole.name, name]) });
       }
-      if (
-        description.length !== slugs.length &&
-        description.length > options.maxFeatureRatio * slugs.length
-      ) {
-        return [];
+
+      // Unless most feeders have multiple words, word-level links are
+      // near-duplicates of the whole-slug link:
+      const multiCount = feeders.filter((f) => f.words.length > 1).length;
+      if (multiCount === 0 || multiCount < feeders.length / 2) {
+        return links;
       }
-      const meanFrequency = LogNum.sum(
-        slugs.map((slug) => FeatureLogProbs.get(key, slug.length)),
-      ).div(LogNum.from(slugs.length));
-      const logProb = LogNum.binomialPValue(
-        description.length,
-        slugs.length,
-        meanFrequency,
-      )?.mul(penalty);
-      if (!logProb) {
-        return [];
+      for (const position of WORD_POSITIONS) {
+        const results = feeders.map((feeder) => {
+          const words = feeder.words.filter((w) => w.length >= MIN_WORD_LENGTH);
+          if (position === "some") {
+            const row = words.map(check).find((r) => r !== null) ?? null;
+            const logProb = LogNum.from(1).sub(
+              LogNum.prod(words.map((w) => LogNum.from(1).sub(rate(w)))),
+            );
+            return { row, logProb, multi: words.length > 1 };
+          }
+          const word = words.at(position);
+          return word === undefined
+            ? { row: null, logProb: LogNum.from(0), multi: true }
+            : {
+                row: check(word),
+                logProb: rate(word),
+                multi: words.length > 1,
+              };
+        });
+        // Otherwise, it's the same as the whole-slug link:
+        if (!results.some((r) => r.multi && r.row)) {
+          continue;
+        }
+        const link = binomialLink(results, options, wordPenalty);
+        if (link) {
+          const where =
+            position === "some"
+              ? T.Text("some word")
+              : T.Join([T.Ordinal(position), T.Text("word")]);
+          links.push({ ...link, name: T.Join([link.name, where, name]) });
+        }
       }
-      return [
-        {
-          name: T.Join([T.Fraction(description.length, slugs.length), name]),
-          description: T.Table(description),
-          logProb,
-        },
-      ];
+      // Only the best of the whole-slug and word-level links, since the rest
+      // restate it:
+      const best = LogNum.minBy(links, (l) => l.logProb);
+      return best ? [best] : [];
     },
+  };
+}
+
+/** Shorter words are skipped; features assume longer slugs. */
+const MIN_WORD_LENGTH = 3;
+
+/**
+ * Which word of a multi-word feeder to check a feature on. Single-word
+ * feeders count as their own 0th and -1st word.
+ */
+const WORD_POSITIONS = [0, 1, -1, "some"] as const;
+
+/**
+ * Binomial p-value of the observed rows, given each item's base rate, times
+ * the penalty. The name is just the fraction.
+ */
+function binomialLink(
+  results: { row: T.Row | null; logProb: LogNum }[],
+  options: LinkerOptions,
+  penalty: LogNum,
+): (PartialLink & { name: T.Inline }) | null {
+  const n = results.length;
+  const description = results.flatMap(({ row }) => (row ? [row] : []));
+  const k = description.length;
+  if (k !== 0 && k < options.minFeatureRatio * n) {
+    return null;
+  }
+  if (k !== n && k > options.maxFeatureRatio * n) {
+    return null;
+  }
+  const meanFrequency = LogNum.sum(results.map((r) => r.logProb)).div(
+    LogNum.from(n),
+  );
+  const logProb = LogNum.binomialPValue(k, n, meanFrequency)?.mul(penalty);
+  if (!logProb) {
+    return null;
+  }
+  return {
+    name: T.Fraction(k, n),
+    description: T.Table(description),
+    logProb,
   };
 }
 

@@ -20,5 +20,21 @@ export default {
       `,
       expected: "can insert h",
     },
+    {
+      slugs: `
+        BATED BREATH
+        DRUNK TANK
+        BUSINESS TRAVELERS
+        LOVE ETC
+        START OVER
+        VELVET ELVIS
+        CAR SEAT
+        CASH COW
+        MARS ROVER
+        FORGET PARIS
+        SOUTHWEST AIRLINES
+      `,
+      expected: "some word can insert h",
+    },
   ],
 } satisfies EvalSuite;
