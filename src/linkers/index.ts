@@ -10,6 +10,7 @@ import * as T from "../templating/index.js";
 import { indexingLinker } from "./indexing.js";
 import { lengthLinker } from "./length.js";
 import { otherLinker } from "./other.js";
+import { phraseLinker } from "./phrase.js";
 import { hypernymLinker } from "./hypernym.js";
 
 /**
@@ -64,6 +65,7 @@ export function allLinkers({
     indexingLinker(wordlist),
     lengthLinker(lengthDist),
     otherLinker(wordlist),
+    phraseLinker(wordlist),
     hypernymLinker(hypernymDAG),
   ];
 }
