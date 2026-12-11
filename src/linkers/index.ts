@@ -31,15 +31,15 @@ export type PartialLink = {
   description?: T.Table;
 };
 
+/** Options available to linkers. */
+export type LinkerOptions = Required<Omit<LinkOptions, "onError">>;
+
 /**
  * A Linker is a function that takes a list of slugs and returns PartialLinks.
  */
 export type Linker = {
   name: T.Inline;
-  eval: (
-    slugs: string[],
-    options: Required<LinkOptions>,
-  ) => Iterable<PartialLink>;
+  eval: (slugs: string[], options: LinkerOptions) => Iterable<PartialLink>;
 };
 
 /** All linkers. */

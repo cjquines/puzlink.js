@@ -62,6 +62,9 @@ self.addEventListener("message", ({ data }: { data: WorkerInput }) => {
     ...data.options,
     lazy: true,
     jsonOutput: true,
+    onError: (error, linkerName) => {
+      console.error(`linker "${linkerName}" failed`, error);
+    },
   });
 
   const sendChunk = () => {
@@ -69,13 +72,18 @@ self.addEventListener("message", ({ data }: { data: WorkerInput }) => {
 
     const start = Date.now();
     const chunk: Link[] = [];
-    while (Date.now() - start <= MIN_CHUNK_MS) {
-      const link = outputGenerator.next();
-      if (link.done) {
-        outputGenerator = null;
-        break;
+    try {
+      while (Date.now() - start <= MIN_CHUNK_MS) {
+        const link = outputGenerator.next();
+        if (link.done) {
+          outputGenerator = null;
+          break;
+        }
+        chunk.push(link.value);
       }
-      chunk.push(link.value);
+    } catch (error) {
+      send({ type: "error", error: String(error) });
+      outputGenerator = null;
     }
 
     if (chunk.length > 0) {

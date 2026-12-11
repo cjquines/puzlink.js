@@ -65,6 +65,7 @@ function deleteToPalindrome(): Feature {
   return {
     name: T.Text("is one deletion to a palindrome"),
     property: (slug) => {
+      if (slug.length < 2) return null;
       for (const i of interval(0, slug.length - 1)) {
         const candidate = `${slug.slice(0, i)}${slug.slice(i + 1)}`;
         if (mirrorDiff(candidate) === 0) {

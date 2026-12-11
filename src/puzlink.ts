@@ -3,7 +3,7 @@ import { answerLengthLogProbs } from "./data/answerLengths.js";
 import { HypernymDAG, type HypernymDAGData } from "./lib/hypernymDAG.js";
 import { LengthDistribution } from "./lib/lengthDistribution.js";
 import { Wordlist } from "./lib/wordlist.js";
-import type { Linker } from "./linkers/index.js";
+import type { Linker, PartialLink } from "./linkers/index.js";
 import { allLinkers } from "./linkers/index.js";
 import { parse } from "./parse.js";
 import * as T from "./templating/index.js";
@@ -80,6 +80,12 @@ export type LinkOptions = {
    * Defaults to true if the words are NOT alphabetically sorted.
    */
   ordered?: boolean;
+  /**
+   * Called when a linker throws. The failing link is skipped.
+   *
+   * Defaults to rethrowing.
+   */
+  onError?: (error: unknown, linkerName: string) => void;
 };
 
 /**
@@ -110,6 +116,24 @@ export async function download({
   });
 }
 
+function renderLink(
+  linker: Linker,
+  link: PartialLink,
+  jsonOutput: boolean,
+): Link {
+  const jsonName = link.name ?? linker.name;
+  const jsonDescription = link.description;
+  return {
+    name: T.renderToText(jsonName),
+    score: Math.round(link.logProb.toLog() * -10) / 10,
+    ...(jsonDescription && {
+      description: T.renderToText(jsonDescription),
+    }),
+    ...(jsonOutput && { jsonName }),
+    ...(jsonOutput && jsonDescription && { jsonDescription }),
+  };
+}
+
 export class Puzlink {
   linkers: Linker[];
 
@@ -134,22 +158,29 @@ export class Puzlink {
 
   private *linkLazy(
     slugs: string[],
-    options: Required<LinkOptions>,
+    { onError, ...options }: Required<LinkOptions>,
   ): Generator<Link> {
     for (const linker of this.linkers) {
-      for (const link of linker.eval(slugs, options)) {
-        const jsonName = link.name ?? linker.name;
-        const jsonDescription = link.description;
+      let links: Iterator<PartialLink> | undefined;
+      while (true) {
+        let next: IteratorResult<PartialLink>;
+        try {
+          links ??= linker.eval(slugs, options)[Symbol.iterator]();
+          next = links.next();
+        } catch (error) {
+          onError(error, T.renderToText(linker.name));
+          break;
+        }
+        if (next.done) break;
 
-        yield {
-          name: T.renderToText(jsonName),
-          score: Math.round(link.logProb.toLog() * -10) / 10,
-          ...(jsonDescription && {
-            description: T.renderToText(jsonDescription),
-          }),
-          ...(options.jsonOutput && { jsonName }),
-          ...(options.jsonOutput && jsonDescription && { jsonDescription }),
-        };
+        let link: Link;
+        try {
+          link = renderLink(linker, next.value, options.jsonOutput);
+        } catch (error) {
+          onError(error, T.renderToText(linker.name));
+          continue;
+        }
+        yield link;
       }
     }
   }
@@ -178,6 +209,9 @@ export class Puzlink {
       minFeatureRatio = 0.5,
       maxFeatureRatio = 1.0,
       ordered,
+      onError = (error) => {
+        throw error;
+      },
     }: LinkOptions = {},
   ): Generator<Link> | Link[] {
     const slugs = parse(words);
@@ -203,6 +237,7 @@ export class Puzlink {
       ordered,
       minFeatureRatio,
       maxFeatureRatio,
+      onError,
     };
 
     if (lazy) {

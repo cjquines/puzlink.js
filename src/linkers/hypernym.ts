@@ -1,15 +1,14 @@
-import type { LinkOptions } from "../index.js";
 import { type HypernymDAG, type WordOp, WORD_OPS } from "../lib/hypernymDAG.js";
 import { LogNum } from "../lib/logNum.js";
 import * as T from "../templating/index.js";
-import type { Linker, PartialLink } from "./index.js";
+import type { Linker, LinkerOptions, PartialLink } from "./index.js";
 
 const MIN_COUNT = 3;
 
 type Props = {
   slugs: string[];
   hypernymDAG: HypernymDAG | undefined;
-  options: Required<LinkOptions>;
+  options: LinkerOptions;
 };
 
 /**
